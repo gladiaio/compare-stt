@@ -41,7 +41,7 @@ mockModule("@vercel/blob", {
 mockModule("./src/lib/transcribe", {
   transcribeForProvider: async () => { calls.providers++; return { transcript: "test audio", words: [] }; },
 });
-mockModule("./src/lib/match-token", { signMatchToken: () => "signed", hashMatchToken: () => "hashed" });
+mockModule("./src/lib/match-token", { generateMatchToken: () => "opaque", hashMatchToken: () => "hashed" });
 mockModule("./src/lib/rate-limit", {
   checkRateLimit: async () => ({ allowed: true, retryAfterMs: 0 }),
   getClientIp: () => "127.0.0.1",

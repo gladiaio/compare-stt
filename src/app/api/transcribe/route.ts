@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { del, get } from "@vercel/blob";
 import { prisma } from "@/lib/db";
 import { transcribeForProvider } from "@/lib/transcribe";
-import { signMatchToken, hashMatchToken } from "@/lib/match-token";
+import { generateMatchToken, hashMatchToken } from "@/lib/match-token";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { intEnv } from "@/lib/env";
 import {
@@ -148,7 +148,7 @@ export async function POST(request: Request) {
       transcribeForProvider(providerB.slug, audioBuffer, mimeType),
     ]);
 
-    const matchToken = signMatchToken(sessionId, providerA.id, providerB.id);
+    const matchToken = generateMatchToken();
 
     await prisma.matchToken.create({
       data: {
