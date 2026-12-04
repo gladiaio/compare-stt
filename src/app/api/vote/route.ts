@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { verifyMatchToken, hashMatchToken } from "@/lib/match-token";
+import { hashMatchToken } from "@/lib/match-token";
 import { getProviderBySlug } from "@/lib/providers";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { intEnv } from "@/lib/env";
@@ -45,29 +45,34 @@ export async function POST(request: Request) {
       );
     }
 
-    const match = verifyMatchToken(matchToken);
+    if (typeof matchToken !== "string") {
+      return NextResponse.json({ error: "Invalid match token" }, { status: 403 });
+    }
+
+    // The token is an opaque handle: the provider pair, session and issue
+    // time come only from the server-side row, never from the token itself.
+    const tokenHash = hashMatchToken(matchToken);
+    const match = await prisma.matchToken.findUnique({ where: { tokenHash } });
     if (!match) {
+      return NextResponse.json({ error: "Invalid match token" }, { status: 403 });
+    }
+    if (match.consumedAt) {
       return NextResponse.json(
-        { error: "Invalid or tampered match token" },
-        { status: 403 }
+        { error: "This match token has already been used to vote." },
+        { status: 409 }
       );
     }
 
     const { sessionId, providerAId, providerBId, issuedAt } = match;
 
-    // issuedAt === 0 means a legacy 4-part token issued before this deploy;
-    // skip the minimum-delay check for those.
-    if (issuedAt > 0) {
-      const elapsed = Date.now() - issuedAt;
-      if (elapsed < MIN_VOTE_DELAY_MS) {
-        return NextResponse.json(
-          { error: "Vote submitted too quickly. Please take time to review both transcriptions." },
-          { status: 429 }
-        );
-      }
+    const elapsed = Date.now() - issuedAt.getTime();
+    if (elapsed < MIN_VOTE_DELAY_MS) {
+      return NextResponse.json(
+        { error: "Vote submitted too quickly. Please take time to review both transcriptions." },
+        { status: 429 }
+      );
     }
 
-    const tokenHash = hashMatchToken(matchToken);
     const winnerId =
       choice === "a" ? providerAId :
       choice === "b" ? providerBId :
@@ -82,15 +87,8 @@ export async function POST(request: Request) {
         where: { tokenHash, consumedAt: null },
         data: { consumedAt: new Date() },
       });
-
-      // Legacy tokens (pre-deploy) won't be in the table at all.
-      // If the token exists but was already consumed, reject.
       if (claimed.count === 0) {
-        const exists = await tx.matchToken.findUnique({ where: { tokenHash } });
-        if (exists) {
-          return { error: "This match token has already been used to vote.", status: 409 } as const;
-        }
-        // Not in the table → legacy token; proceed with just the session cap.
+        return { error: "This match token has already been used to vote.", status: 409 } as const;
       }
 
       const sessionVoteCount = await tx.vote.count({ where: { sessionId } });
