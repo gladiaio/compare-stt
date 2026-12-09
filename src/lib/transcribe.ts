@@ -30,6 +30,9 @@ const PROVIDER_MAP: Record<string, TranscribeFn | undefined> = {
   mistral: transcribeWithMistral,
 };
 
+// Shown under the "Transcription failed" heading; identical for every provider
+const GENERIC_ERROR = "The provider could not transcribe this audio.";
+
 const MAX_RETRIES = 2;
 const INITIAL_BACKOFF_MS = 1000;
 
@@ -76,7 +79,8 @@ export async function transcribeForProvider(
   const fn = PROVIDER_MAP[providerSlug];
 
   if (!fn) {
-    return { transcript: "", durationMs: 0, error: `No implementation for provider "${providerSlug}"` };
+    console.error(`[${providerSlug}] no implementation for provider`);
+    return { transcript: "", durationMs: 0, error: GENERIC_ERROR };
   }
 
   let lastErr: unknown;
@@ -112,7 +116,7 @@ export async function transcribeForProvider(
     });
   }
 
-  return { transcript: "", durationMs: 0, error: sanitizeError(message, providerSlug) };
+  return { transcript: "", durationMs: 0, error: publicError(message) };
 }
 
 function extractErrorMessage(err: unknown): string {
@@ -141,31 +145,15 @@ function extractErrorMessage(err: unknown): string {
   return "Unknown error";
 }
 
-function sanitizeError(message: string, slug: string): string {
-  let cleaned = message;
-
-  const providerNames: Record<string, string> = {
-    gladia: "Gladia",
-    deepgram: "Deepgram",
-    assemblyai: "AssemblyAI",
-    elevenlabs: "ElevenLabs",
-    speechmatics: "Speechmatics",
-    mistral: "Mistral",
-  };
-
-  const name = providerNames[slug] || slug;
-  const envVar = `${slug.toUpperCase()}_API_KEY`;
-
-  if (cleaned.includes("not set") || cleaned.includes("not configured")) {
+/**
+ * The arena is a blind vote, so the error shown next to a transcript must not
+ * reveal which provider produced it. Provider error formats (prefixes, JSON
+ * shapes, status texts) are recognizable, so only fixed strings reach the
+ * client. The full message is logged and sent to Sentry.
+ */
+function publicError(message: string): string {
+  if (message.includes("not set") || message.includes("not configured")) {
     return "Provider API key is not configured";
   }
-
-  cleaned = cleaned
-    .replace(new RegExp(`\\[${slug}\\]\\s*`, "gi"), "")
-    .replace(new RegExp(`${name}\\s*(error|upload|transcribe|transcription|poll)\\s*(failed)?:?\\s*`, "gi"), "")
-    .replace(new RegExp(envVar, "g"), "API_KEY")
-    .replace(new RegExp(name, "gi"), "Provider")
-    .trim();
-
-  return cleaned || "Transcription failed";
+  return GENERIC_ERROR;
 }
